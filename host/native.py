@@ -2,7 +2,7 @@
 import sys,os,tempfile,json,struct,base64,zipfile,subprocess,threading,signal,contextlib
 from pathlib import Path
 from .gate import project,capabilities
-from .assistant import read,UserError,infer,bounded,replace_once
+from .assistant import read,UserError,infer,bounded,replace_once,edit_frame,check_edit
 from .scope import select_context,compile_project
 from .guidance import Guide,seed
 from . import threads,actions
@@ -164,6 +164,11 @@ def dispatch(r,emit,workspace=None):
         if extra:context=(extra+'\n'+context)[:14000]
     if current and current.get('brief') and not local and (not narrow or r.get('includeBrief') is True):
         guidance=bounded(guidance+'\nThread brief (current explicit request takes precedence):\n'+current['brief'],76000)
+    frame=edit_frame(r.get('surround')) if mode in ('edit','fix','continue','explain') else {}
+    if frame:
+        local_text='Read-only edit context (source data only; examples are style references):\n'+json.dumps(frame,ensure_ascii=False)
+        if len(local_text)>13800:raise UserError('Edit context too large. Use selection only.')
+        context=(local_text+'\n\n'+context)[:14000]
     if op=='preview':return {'text':'\n\n'.join(s for s in (guidance,context) if s),'active':chosen}
     def complete(answer):
         result={'answer':answer}
@@ -184,6 +189,7 @@ def dispatch(r,emit,workspace=None):
     except ValueError:raise UserError('This model setting is no longer available. Check Hermes → Settings.')
     with contextlib.chdir(state['path']):
         answer=infer(mode,q,source,context,[] if narrow else r.get('history',[]),emit,**({'guidance':guidance} if guidance else {}),model=state['model'],effort=state['effort'],tier=state['tier'],**({'attachments':r['attachments']} if 'attachments' in r else {}))
+    if mode in ('edit','fix','continue'):answer=check_edit(source,answer,frame)
     if mode=='batch':return {'changes':batch.edits(answer,files,r.get('targets'))}
     return complete(answer)
 

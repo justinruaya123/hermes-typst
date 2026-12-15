@@ -1,7 +1,7 @@
 name: typst-companion
 label: Typst Companion
 kind: standalone
-version: 0.10.0
+version: 0.10.1
 description: Project-scoped Typst editing, shared references and exact polynomial checks.
 provides_tools:
   - typst_polynomial

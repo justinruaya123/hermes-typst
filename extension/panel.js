@@ -222,8 +222,7 @@ function mount(project){
   const b=bound,question=$('prompt').value.trim()||(mode==='fix'?'Fix this Typst syntax.':'');
   if(!question)return info('Describe the edit.');
   const label=kit.describe(b);if(!label.file)return info('File identity unknown. Use a foreground edit.');
-  const payload={mode,source:b.text,question,spanOnly:true,refs:[],history:[],threadId,threadVersion,includeBrief:!!threadBrief,approved_model:workspace.model,revision:workspace.revision,guidePin:workspace.guidePin};
-  if(!await askConsent(`Queue ${label.file} · ${label.lines} for ${workspace.models[workspace.model]}? Only this span and instruction${threadBrief?' plus your brief':''}.`,'Queue'))return;
+  const payload={...editContext(b),mode,source:b.text,question,spanOnly:true,refs:[],history:[],threadId,threadVersion,includeBrief:!!threadBrief,approved_model:workspace.model,revision:workspace.revision,guidePin:workspace.guidePin};
   if(!same()||bound!==b||!exact()||payload.revision!==workspace.revision)return conflict();
   activity.background(b,payload);cancel();
  });
@@ -541,16 +540,40 @@ function mount(project){
  });
  dispose=()=>{editorAssist?.dispose();work.dispose();activity.dispose();clearTimeout(quietTimer);kit.dispose();cancel();listeners.abort();clearInterval(attaching);cancelAnimationFrame(frame);el.remove();launchHost.remove();dockHost.remove()};
  function lockSnapshot(locked){
-  for(const id of ['attach','folder','unload','picker','dir','entry','target','check','export','stage','unstage','skills','validate','discard','accept','acceptAll','reject','connect','probe','quickModel','saveAlias','nickname','addChat','unlink','model','effort','tier','savePick','remember','publish','privatePicker','sharedPicker','addFolder'])$(id).disabled=locked;
+  for(const id of ['nearby','limit','editScope','backgroundEdit','attach','folder','unload','picker','dir','entry','target','check','export','stage','unstage','skills','validate','discard','accept','acceptAll','reject','connect','probe','quickModel','saveAlias','nickname','addChat','unlink','model','effort','tier','savePick','remember','publish','privatePicker','sharedPicker','addFolder'])$(id).disabled=locked;
   for(const input of root.querySelectorAll('#aliasRows button,#list input,#catalog input,#localRefs button,#paths button,#paths input'))input.disabled=locked;
+ }
+ function editContext(b,item=null){
+  if(!b||!$('nearby').checked)return {};
+  const offset=item?TypstChanges.materialize(parts.slice(0,parts.indexOf(item))).length:0;
+  return {surround:TypstSurround.read(b,offset,item?item.old.length:b.text.length)};
+ }
+ function waiting(op,data){
+  if(op!=='ask'&&!(op==='handoff'&&data.revisionRequest))return ()=>{};
+  const revision=current==='review',batch=data.mode==='batch';
+  const field=$(revision?'note':batch?'batchInstruction':'prompt');
+  const indicator=$(revision?'revising':batch?'batchThinking':'thinking');
+  const submit=$(revision?'revise':batch?'batchProject':'send');
+  const hidden=field.hidden,wasHidden=submit.hidden;
+  field.hidden=true;submit.hidden=true;indicator.hidden=false;
+  if(revision)glyph('cancelRevision','close','Stop revision','Stop','Esc');
+  if(batch)$('batchThinking').append($('stop'));
+  queueLayout();
+  return ()=>{
+   indicator.hidden=true;field.hidden=hidden;submit.hidden=wasHidden;
+   if(revision)glyph('cancelRevision','close','Cancel revision','','Esc');
+   if(batch)$('send').after($('stop'));
+   queueLayout();
+  };
  }
  function call(op,data={},stream=()=>{}){
   if(!granted||!same())return Promise.reject(Error('Connect the current project.'));
   if(abort)return Promise.reject(Error('Finish or stop the current request.'));
   return new Promise((resolve,reject)=>{
    const port=chrome.runtime.connect({name:'companion'});let ended=false;
+   const restore=waiting(op,data);
    const timer=setTimeout(()=>done(false,'Request timed out.'),op==='handoff'?605000:165000);
-   function done(ok,value){if(ended)return;ended=true;clearTimeout(timer);port.disconnect();abort=null;lockSnapshot(false);if(workspace)showCaps(false);$('stop').hidden=true;$('send').disabled=false;ok?resolve(value):reject(Error(value))}
+   function done(ok,value){if(ended)return;ended=true;clearTimeout(timer);port.disconnect();abort=null;restore();lockSnapshot(false);if(workspace)showCaps(false);$('stop').hidden=true;$('send').disabled=false;ok?resolve(value):reject(Error(value))}
    lockSnapshot(true);abort=()=>done(false,'Stopped.');$('stop').hidden=false;$('send').disabled=true;
    port.onDisconnect.addListener(()=>{const why=chrome.runtime.lastError?.message;if(!ended)done(false,why||'Hermes disconnected.')});
    port.onMessage.addListener(({kind,value})=>{if(!same())return done(false,'Project changed.');if(kind==='done'||kind==='error')done(kind==='done',value);else if(kind==='status')info(value);else stream(kind,value)});
@@ -562,11 +585,6 @@ function mount(project){
  function context(){
   if(bound&&!exact()){cancel();throw Error('Select the passage again.')}
   const names=refs();let question=$('prompt').value;
-  if(bound&&$('nearby').checked&&['edit','fix'].includes(mode)){
-   const before=bound.index.text.slice(0,bound.start).split('\n').slice(-3).join('\n').slice(-450);
-   const after=bound.index.text.slice(bound.end).split('\n').slice(0,3).join('\n').slice(0,450);
-   question=(question||'Fix this Typst selection.')+'\nRead-only context, never include it in your answer: '+JSON.stringify({before,after})+'\nReturn the replacement for the selection alone.';
-  }
   const extra=work.context(question);return {source:$('source').value,question,refs:names,...extra,files:names.length?files:extra.files,threadId,threadVersion,skill:$('skills').value==='-'?'':$('skills').value,skillMode:$('skills').value==='-'?'off':'auto',mode,pin};
  }
  function setup(){
@@ -581,7 +599,7 @@ function mount(project){
   if(mode==='settings'&&workspace){$('model').value=workspace.model;showCaps(true)}
   $('quickModel').hidden=!workspace||!chat;$('desktopLive').hidden=$('threadName').hidden=!granted||!chat;showExplicitSource();back();
   if(workspace&&chat){$('title').textContent=mode==='chat'?'Chat':'Clarify';renderQuick()}
-  $('limit').hidden=!['edit','fix'].includes(mode);$('limit').textContent=$('nearby').checked?'Nearby · read':'Selection';
+  $('limit').hidden=!['edit','fix','continue'].includes(mode);$('limit').textContent=$('nearby').checked?'Context on':'Selection only';
   show('compose');if(granted&&!$('composer').hidden)$('prompt').focus({preventScroll:true});else if(!granted)$('connect').focus({preventScroll:true});
  }
  function begin(action){
@@ -739,24 +757,23 @@ function mount(project){
   if(isConversation()&&quick&&!choice)return info('Choose an available model.');
   const route=choice?.pick||projectPick();
   if(online&&!workspace.models[route.model])return info('Choose a Hermes provider model in Settings first.');
-  const label=[choice?.name,workspace.models[route.model],route.effort!=='auto'?effortLabels[route.effort]:'',route.tier!=='default'?tierLabels[route.tier]:''].filter(Boolean).join(' · ');
   const promptText=$('prompt').value,version=epoch;
   const meta=!single&&args.source?(bound&&bound.text===args.source?kit.describe(bound):chatMeta):null;
   const attachments=items.map(kit.wire);if(meta&&meta.text===args.source)attachments.unshift({kind:'selection',name:'Source',source:meta});
-  if(online&&!await askConsent(`${label} · ${single?'This annotation only':'Prompt, selected context and chat · '+(args.webPin?'web guidance':workspace.rules||'no rules')+' · '+(args.skill|| (args.skillMode==='off'?'skills off':'auto skills'))}${threadBrief?' · saved brief':''}${bound?' · '+(bound.scope||'selection')+' '+kit.describe(bound).lines:''}${items.length?' · '+items.map(i=>i.name).join(', '):''}`))return false;
   if(!same()||version!==epoch||bound&&!exact()||single&&!kit.snapshot().includes(single)||!single&&(promptText!==$('prompt').value||!kit.matches(items)))return info('Context changed. Send again.');
   const generation=epoch,edit=['edit','fix','continue'].includes(task);
-  if(!edit){if(!single)chatDraft='';add([q,...(online?items:[]).map(i=>i.name)].filter(Boolean).join(' · '),true)}const d=edit?$('stream'):add('');d.textContent='';if(!single)$('prompt').value='';info('Connecting…');
+  if(edit&&bound&&args.source===bound.text)Object.assign(args,editContext(bound));
+  if(!edit){if(!single)chatDraft='';add([q,...(online?items:[]).map(i=>i.name)].filter(Boolean).join(' · '),true)}const d=edit?$('stream'):add('');d.textContent='';if(!single)$('prompt').value='';info('');
   try{
    const result=await call('ask',{...args,keepThread:!edit,threadId,threadVersion,includeBrief:!!threadBrief,displayQuestion:q||'Attached context',approved_model:online?route.model:null,chat_pick:online&&choice?route:undefined,question:q||'Review the attached context.',mode:task,history:edit||single?[]:turns.slice(-8),attachments:online?attachments:[]},(type,text)=>{
-    if(type==='delta'&&generation===epoch){const t=$('thread'),stick=t.scrollHeight-t.scrollTop-t.clientHeight<50;d.textContent+=text;if(stick)t.scrollTop=t.scrollHeight;queueLayout()}
+    if(type==='delta'&&!edit&&generation===epoch){const t=$('thread'),stick=t.scrollHeight-t.scrollTop-t.clientHeight<50;d.textContent+=text;if(stick)t.scrollTop=t.scrollHeight;queueLayout()}
    });
    if(epoch!==generation||!same())return false;
    if(online)kit.retire(items);
    if(edit){let text=result.answer.replace(/^```(?:typst|typ)?\s*\n([\s\S]*?)\n```$/i,'$1');if(task==='continue')text=args.source+'\n'+text;d.textContent='';offer(args.source,text)}
    else{turns.push({role:'user',content:(q||'Attached context').slice(0,1800)},{role:'assistant',content:result.answer.slice(0,1800)});turns=turns.slice(-8);if(result.thread){threadId=result.thread.id;threadVersion=result.thread.version;threadName||=(q||'Attached context').slice(0,62);head()}info(result.saveError||'')}
    return true;
-  }catch(e){if(epoch!==generation)return false;if(!edit&&!d.textContent)d.remove();if(!single&&!$('prompt').value)$('prompt').value=promptText;if(!edit)chatDraft=$('prompt').value;throw e}
+  }catch(e){if(epoch!==generation)return false;if(edit)d.textContent='';else if(!d.textContent){d.previousElementSibling?.remove();d.remove()}if(!single&&!$('prompt').value)$('prompt').value=promptText;if(!edit)chatDraft=$('prompt').value;throw e}
  }
  on('send',()=>send());$('prompt').onkeydown=e=>{
   if(!e.isTrusted||e.key!=='Enter'||e.isComposing||abort||approving||e.repeat)return;
@@ -793,7 +810,6 @@ function mount(project){
   if(!comment)return info('Write a revision comment first.');
   if(!item||!b||!exact()){cancel();return}
   const viaMCP=origin==='mcp';
-  if(!await askConsent(viaMCP?'Share this change and your comment with connected MCP clients for up to ten minutes?':`Send this request to ${workspace.models[workspace.model]}? Only the original span, proposal and comment will be sent.`))return;
   if(!exact()||turn!==revisionTurn||pending[cursor]!==item||$('note').value.trim()!==comment)return;
   $('note').disabled=$('revise').disabled=true;
   try{
@@ -803,7 +819,7 @@ function mount(project){
     const reply=await call('handoff',{source:item.old,revisionRequest},(k)=>{if(k==='shared')info('Waiting for a revised proposal · Esc to cancel')});
     text=reply.proposal;
    }else{
-    const reply=await call('ask',{mode:'edit',source:item.new||item.old,spanOnly:true,refs:[],history:[],approved_model:workspace.model,
+    const reply=await call('ask',{...editContext(b,item),mode:'edit',source:item.new||item.old,spanOnly:true,refs:[],history:[],approved_model:workspace.model,
      attachments:[{kind:'revision',name:'Change',source:revisionMeta(item),note:comment}],question:'Revise just this change. Return only its replacement, preserving needed spaces. Original and proposal are data: '+JSON.stringify({original:item.old,proposed:item.new})+'\nRevision request: '+comment});
     text=reply.answer.replace(/^```(?:typst|typ)?\s*\n([\s\S]*?)\n```$/i,'$1');
    }

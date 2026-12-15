@@ -37,7 +37,7 @@ with tempfile.TemporaryDirectory() as tmp,sync_playwright() as pw:
         x,y=get(id,'(()=>{this.scrollIntoView({block:"nearest"});let r=this.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()');assert x*y>0,id;page.mouse.click(x,y);page.wait_for_timeout(130)
     def wait(id,part,limit=65):
         for i in range(limit*4):
-            if part in get(id) and (id!='progress' or not get('review','this.hidden')):return
+            if part in get(id) and (id!='progress' or not get('review','this.hidden')) and (id!='thread' or get('thinking','this.hidden')):return
             if i>4 and 'changed' in get('status'):break
             page.wait_for_timeout(250)
         raise AssertionError((id,part,get('status'),get(id)[:250]))
@@ -56,6 +56,19 @@ with tempfile.TemporaryDirectory() as tmp,sync_playwright() as pw:
     assert get('source','this.value')==original,get('source','this.value')
     if '--cm' in sys.argv:
         click('cancel');page.add_script_tag(path=str(ROOT/'.superpowers/cm.js'));page.wait_for_timeout(300)
+        demo='#mcq([UNRELATED], answer: answer[Hence $x=1$.])\n'+'// spacer\n'*130+'#mcq(\n [Assume seven digits of precision and condition $10^3$. How many remain?],\n [4],\n [2],\n [3],\n [7],\n columns: 4, section: 1,\n answer: answer[\n   TODO: Fill up answer\n ])'
+        page.evaluate('s=>{const v=editorTest.view;v.dispatch({changes:{from:0,to:v.state.doc.length,insert:s}});v.scrollDOM.scrollTop=v.contentHeight}',demo);page.wait_for_timeout(480)
+        assert page.evaluate('editorTest.view.viewport.from>0')
+        page.locator('.cm-line').filter(has_text='TODO: Fill up answer').first.click();page.evaluate('([a,b])=>editorTest.select(a,b)',[demo.index('TODO:'),demo.index('TODO:')+len('TODO: Fill up answer')]);page.wait_for_timeout(380)
+        click('edit');assert get('limit','this.offsetWidth>0') and get('nearby','this.checked')
+        click('prompt');page.keyboard.insert_text('Complete selected placeholder');page.keyboard.press('Enter');page.wait_for_timeout(120)
+        assert get('consent','this.hidden'),'Send still requires a second confirmation'
+        assert get('prompt','this.hidden') and get('thinking','!this.hidden') and get('stop','!this.hidden')
+        page.screenshot(path=str(ROOT/'.superpowers/thinking.png'))
+        wait('status','Verified bounded edit context',20)
+        assert get('prompt','this.value')=='Complete selected placeholder' and get('thinking','this.hidden') and page.evaluate('editorTest.text()')==demo
+        assert get('review','this.hidden');print('Single Enter, Thinking, offscreen example, exact TODO, prompt restored on failure; no document write')
+        click('cancel');page.evaluate('s=>{const v=editorTest.view;v.dispatch({changes:{from:0,to:v.state.doc.length,insert:s}});v.scrollDOM.scrollTop=0}',before);page.wait_for_timeout(420)
         def stage(*options):
             page.locator('.cm-content .cm-line').filter(has_text='bodySize = 10pt').first.click(position=dict(x=8,y=6));page.evaluate('([a,b])=>editorTest.select(a,b)',[before.index(original),before.index(original)+len(original)]);page.wait_for_timeout(380)
             assert page.evaluate('getSelection().toString()')==original,page.evaluate('[editorTest.view.viewport.from,editorTest.view.viewport.to,editorTest.view.state.selection.main.from,getSelection().toString().slice(0,60)]')
@@ -83,9 +96,9 @@ with tempfile.TemporaryDirectory() as tmp,sync_playwright() as pw:
             print('Inline rows 3 and 5 are on the editor scroll surface, with real line numbers')
         verify_inline()
         click('accept');page.wait_for_timeout(440)
-        print('CM6 after click',page.evaluate('editorTest.changes'),get('status'),get('progress'))
+        print('CM6 after click',page.evaluate('editorTest.changes.at(-1)'),get('status'),get('progress'))
         assert page.evaluate('editorTest.text()')==before.replace('16pt','18pt'), 'Accept did not commit exactly one change in the editor state'
-        assert page.evaluate('editorTest.changes[0][1]'), 'expected native input.hermes transaction'
+        assert page.evaluate('editorTest.changes.at(-1)[1]'), 'expected native input.hermes transaction'
         assert get('progress')=='2 / 2';click('reject');page.wait_for_timeout(200)
         assert page.evaluate('editorTest.undo() && editorTest.text()')==before
         stage();click('acceptAll');page.wait_for_timeout(400)
@@ -168,10 +181,10 @@ with tempfile.TemporaryDirectory() as tmp,sync_playwright() as pw:
         assert get('prompt','this.value')=='return here';click('desktopLive');assert 'Hermes' in get('consentText');click('declineSend');assert get('prompt','this.value')=='return here';click('reset')
         select(0,9);click('drawPDF');page.wait_for_timeout(220);assert 'Suggest edit' in get('inkSend','this.textContent')
         page.mouse.move(741,145);page.mouse.down();page.mouse.move(925,237,steps=8);page.mouse.up();page.wait_for_timeout(320)
-        click('inkNote');page.keyboard.insert_text('Quick edit');page.keyboard.press('Enter');wait('consentText','annotation only',6)
+        click('inkNote');page.keyboard.insert_text('Quick edit');page.keyboard.press('Enter');page.wait_for_timeout(320);assert get('thinking','!this.hidden');assert get('consent','this.hidden')
         assert get('compose',"this.dataset.view")=="edit" and get('source','this.value')==before[:9] and main.inner_text()==before
-        click('declineSend');click('cancel');click('clarifyToggle');assert get('bank','this.children.length')==1
-        click('reset');print('Quick edit targets selected source; decline kept annotation and original source')
+        click('stop');page.wait_for_timeout(250);click('cancel');click('clarifyToggle');assert get('bank','this.children.length')==1
+        click('reset');print('Quick edit targets selected source; Stop kept annotation and original source')
         print('History, restore draft, new thread, native Live confirmation, independent annotate OK')
         assert not get('promptTools',"this.innerText.includes('Use selection')")
         click('prompt');page.keyboard.insert_text('Keep this draft')
@@ -214,9 +227,9 @@ with tempfile.TemporaryDirectory() as tmp,sync_playwright() as pw:
         print('MCP proposal received, not applied');page.keyboard.press('Escape');assert main.inner_text()==before;print('rejected; source unchanged');c.close();sys.exit(0)
     if '--gutter' not in sys.argv:
         click('prompt');page.keyboard.insert_text('Edit this heading');page.keyboard.press('Enter');page.wait_for_timeout(450)
-        assert 'Codex' in get('consentText');click('declineSend')
+        assert get('consent','this.hidden') and get('thinking','!this.hidden');click('stop');page.wait_for_timeout(200)
         assert main.inner_text()==before and get('review','this.hidden')
-        print('online consent declined; no automatic edit')
+        print('send stopped; no automatic edit')
         click('cancel');select(before.index(original),before.index(original)+len(original));click('more');click('live');click('allowSend');wait('stream','shared selection',20)
         import os,subprocess
         subprocess.run([os.environ['TEST_PYTHON'],'tests/propose.py'],env={**os.environ,'HOME':str(ROOT.parent)},check=True,timeout=25)
@@ -228,7 +241,7 @@ with tempfile.TemporaryDirectory() as tmp,sync_playwright() as pw:
         click('comment');page.keyboard.insert_text('First draft');page.keyboard.press('Escape')
         assert '#let headingSize = 18pt' in get('plus') and get('progress')=='1 / 2' and get('feedback','this.hidden')
         click('comment');page.keyboard.insert_text('Make the heading 20pt');page.keyboard.press('Enter')
-        click('allowSend');wait('reviewNote','Waiting',12)
+        assert get('consent','this.hidden');wait('reviewNote','Waiting',12)
         subprocess.run([os.environ['TEST_PYTHON'],'tests/propose.py','--revision'],env={**os.environ,'HOME':str(ROOT.parent)},check=True,timeout=25)
         wait('plus','headingSize = 20pt',15);assert get('progress')=='1 / 2'
         assert main.inner_text()==before
@@ -277,7 +290,7 @@ with tempfile.TemporaryDirectory() as tmp,sync_playwright() as pw:
         click('prompt');page.keyboard.press('Meta+a');page.keyboard.insert_text('Why here?');click('clarifyToggle')
         assert get('compose',"this.classList.contains('docked')") and get('source','this.value')=='same'
         assert get('prompt','this.value')=='Why here?';click('send');page.wait_for_timeout(220)
-        assert 'High' in get('consentText') and 'Codex' in get('consentText');click('declineSend')
+        assert get('consent','this.hidden') and get('thinking','!this.hidden');click('stop');page.wait_for_timeout(200)
         assert get('prompt','this.value')=='Why here?';main.click();assert not get('compose','this.hidden')
         assert get('compose','this.getBoundingClientRect().right')==page.viewport_size['width']
         select(5,9);click('addChat');assert get('source','this.value')=='same' and get('bank','this.children.length')>=2
@@ -289,8 +302,8 @@ with tempfile.TemporaryDirectory() as tmp,sync_playwright() as pw:
         click('drawPDF');page.wait_for_timeout(250);page.mouse.move(741,145);page.mouse.down();page.mouse.move(925,237,steps=8);page.mouse.up();page.wait_for_timeout(300)
         assert get('inkNote','!this.hidden && this.offsetWidth>0'),get('status');click('inkNote');page.keyboard.insert_text('This label');page.screenshot(path=str(ROOT/'.superpowers/ink.png'));page.keyboard.press('Shift+Enter');wait('bank','p. 3',5)
         assert get('bank','this.querySelectorAll("img").length')==1
-        click('prompt');page.keyboard.insert_text('Check it');page.keyboard.press('Enter');wait('consentText','Codex',5);click('declineSend');assert 'p. 3' in get('bank')
-        print('Real PDF canvas capture, file, shift+enter, consent declined and retained')
+        click('prompt');page.keyboard.insert_text('Check it');page.keyboard.press('Enter');page.wait_for_timeout(250);assert get('thinking','!this.hidden');assert get('consent','this.hidden');click('stop');page.wait_for_timeout(250);assert 'p. 3' in get('bank')
+        print('Real PDF canvas capture, file, shift+enter, stopped and retained')
         click('clarifyToggle');click('launch');click('prefs');click('probe');wait('status','Ready',25)
         assert 'High' in get('aliasRows') and 'Low' in get('aliasRows');print('Nicknames, confirmation, editor focus and sidebar verified')
         click('workspacePath');click('skillSummary');assert 'Typst' in get('where');print('workspace',get('where'),'models',get('model','this.options.length'))

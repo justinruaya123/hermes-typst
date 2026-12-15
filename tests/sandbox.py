@@ -7,6 +7,12 @@ with tempfile.TemporaryDirectory(prefix='test-typst-') as tmp:
     home=Path(tmp).resolve();site=home/'repo';site.mkdir()
     for name in ('host','tests','packaging','extension'):
         shutil.copytree(root/name,site/name,ignore=shutil.ignore_patterns('local.js','__pycache__'))
+    # Stop at the provider boundary. Even a broken Send guard cannot run a model here.
+    assistant=site/'host/assistant.py'
+    source=assistant.read_text();marker='    from hermes_cli.runtime_provider import resolve_runtime_provider'
+    if source.count(marker)!=1:raise RuntimeError('Check sandbox model isolation before running.')
+    fence="    import time\n    if question=='Complete selected placeholder':\n        text=str(prompt)\n        if selection!='TODO: Fill up answer' or 'seven digits' not in text or 'Hence $x=1$.' not in text or 'UNRELATED' in text:raise UserError('Unexpected edit context')\n        raise UserError('Verified bounded edit context')\n    time.sleep(4)\n    raise UserError('Offline test: no provider request')\n"
+    assistant.write_text(source.replace(marker,fence+marker))
     (site/'.superpowers').mkdir()
     if '--cm' in sys.argv:
         subprocess.run([str(root/'node_modules/.bin/esbuild'),'tests/codemirror.mjs','--bundle','--outfile='+str(site/'.superpowers/cm.js')],cwd=root,check=True)
@@ -39,7 +45,7 @@ with tempfile.TemporaryDirectory(prefix='test-typst-') as tmp:
                 (root/'.superpowers').mkdir(exist_ok=True)
                 shutil.copy2(site/'.superpowers/revised.png',root/'.superpowers/revised.png')
             (root/'.superpowers').mkdir(exist_ok=True)
-            for shot in ('queue.png','ink.png','sidebar.png','night.png','prefs.png','selection.png','inline-cm.png','scrolled.png'):
+            for shot in ('queue.png','ink.png','sidebar.png','night.png','prefs.png','selection.png','inline-cm.png','scrolled.png','thinking.png'):
                 if (site/'.superpowers'/shot).exists():shutil.copy2(site/'.superpowers'/shot,root/'.superpowers'/shot)
             sys.exit(status.returncode)
     finally:task.terminate();task.wait(10)

@@ -93,7 +93,6 @@ const TypstWorkspace=(()=>{
    if(prior.some(x=>targets.includes(x.target)))throw Error('Undo overlapping staged changes first.');
    const question=fix?'Repair the compiler errors with minimal edits. @problems':$('batchInstruction').value;
    const args={...api.context(),...context(question),files,question,mode:'batch',source:'',targets,refs:[],history:[],approved_model:state.model};
-   if(!await approve(`Send complete checked files to ${state.model} with approved project context and current brief?\n${targets.join('\n')}\nReview changes locally. No web writes.`,'Propose'))return;
    const stale=()=>!same()||v!==generation||files!==api.files()||state!==api.state()||JSON.stringify(prior)!==JSON.stringify(api.stages());
    if(stale())throw Error('Snapshot changed.');
    const result=await call('ask',args);if(stale())throw Error('Review the new snapshot.');

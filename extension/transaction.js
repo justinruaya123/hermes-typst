@@ -29,6 +29,12 @@
    }
    const b=saved.get(el);
    if(!b||b.ticket!==d.ticket||b.v!==v||b.doc!==doc||b.url!==location.href)return;
+   if(d.op==='surround'){
+    if(!Number.isSafeInteger(d.offset)||!Number.isSafeInteger(d.size)||d.offset<0||d.size<0||d.offset+d.size>b.to-b.from)return;
+    const at=b.from+d.offset,end=at+d.size;
+    const left=doc.sliceString(Math.max(0,at-16000),at),right=doc.sliceString(end,Math.min(doc.length,end+10000));
+    el.dispatchEvent(new CustomEvent('hermes-typst:surround',{detail:JSON.stringify({ticket:b.ticket,left,right})}));return;
+   }
    if(d.op==='locate'){
     // Only resolve the immutable binding. Never search the new viewport by text.
     const line=doc.lineAt(b.from),pos=v.domAtPos(b.from),node=pos.node;
