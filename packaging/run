@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+umask 077
+if [ -z "${TYPST_PYTHON:-}" ] && [ -f packaging/.python ]; then
+  IFS= read -r TYPST_PYTHON < packaging/.python
+fi
+: "${TYPST_PYTHON:=$(command -v python3)}"
+[ -x "$TYPST_PYTHON" ] || exit 1
+mkdir -p "$HOME/.hermes/cache/scratch"
+exec /usr/bin/env -i HOME="$HOME" USER="$(id -un)" PATH="/opt/homebrew/bin:/usr/bin:/bin" TMPDIR="${TYPST_TURN_DIR:-$HOME/.hermes/cache/scratch}" HERMES_HOME="$HOME/.hermes/profiles/typst" HERMES_DISABLE_MCP=1 PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 NO_PROXY=127.0.0.1,localhost "$TYPST_PYTHON" -s -u -m host.native "$@"

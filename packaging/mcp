@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+umask 077
+if [ -z "${TYPST_PYTHON:-}" ] && [ -f packaging/.python ]; then
+  IFS= read -r TYPST_PYTHON < packaging/.python
+fi
+: "${TYPST_PYTHON:=$(command -v python3)}"
+[ -x "$TYPST_PYTHON" ] || exit 1
+exec "$TYPST_PYTHON" -s -B -m host.mcp_server
