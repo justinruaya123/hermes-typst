@@ -6,6 +6,8 @@ from hermes_cli import projects_db
 
 def digest(data):return hashlib.sha256(data).hexdigest()
 
+def hidden_path(path):return any(part.startswith('.') for part in path.parts)
+
 def folder(p):
     if p.resolve()!=p.absolute():raise ValueError('No linked folders.')
     p.mkdir(mode=0o700,parents=True,exist_ok=True)
@@ -145,7 +147,7 @@ class Workspace:
         return items
     def attach(self,pid,path):
         base=Path(path).expanduser();user=Path.home()
-        if not base.is_absolute() or not base.is_dir() or base.resolve()!=base or base in (user,user/'Documents',user/'Downloads',user/'Desktop') or user.is_relative_to(base) or any(p.startswith('.') for p in base.parts):raise ValueError('Pick a specific folder.')
+        if not base.is_absolute() or not base.is_dir() or base.resolve()!=base or base in (user,user/'Documents',user/'Downloads',user/'Desktop') or user.is_relative_to(base) or hidden_path(base):raise ValueError('Pick a specific folder.')
         if base.is_relative_to(self.root) or self.root.is_relative_to(base) or base.is_relative_to(self.home):raise ValueError('Use an external reference folder.')
         with self.db() as db:
             self.row(db,pid)

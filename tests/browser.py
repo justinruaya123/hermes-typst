@@ -1,10 +1,10 @@
 """Real unpacked extension in a disposable Brave profile; isolated synthetic editor, real native host."""
-import tempfile,sys,json,time,io,zipfile
+import tempfile,sys,json,time,io,zipfile,os,subprocess
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 ROOT=Path(__file__).resolve().parents[1];EXT=ROOT/'extension'
 with tempfile.TemporaryDirectory() as tmp,sync_playwright() as pw:
-    c=pw.chromium.launch_persistent_context(tmp,executable_path='/Applications/Brave Browser.app/Contents/MacOS/Brave Browser',headless=True,device_scale_factor=2,ignore_default_args=['--disable-extensions'],args=['--disable-sync','--disable-extensions-except='+str(EXT),'--load-extension='+str(EXT)])
+    c=pw.chromium.launch_persistent_context(tmp,executable_path='/Applications/Brave Browser.app/Contents/MacOS/Brave Browser',headless=True,device_scale_factor=2,ignore_default_args=['--disable-extensions'],args=['--disable-sync','--disable-gpu-shader-disk-cache','--disk-cache-size=1048576','--disable-component-update','--disable-extensions-except='+str(EXT),'--load-extension='+str(EXT)])
     page=c.pages[0];page.on('pageerror',lambda e:print('browser error',str(e)[:250]));page.set_viewport_size(dict(width=1100,height=790))
     original='#let bodySize = 10pt\n#let headingSize = 16pt\n#let accent = rgb("314860")\n#let gutter = 12pt\n#let lineGap = 4pt'
     before='// Chapter layout\n'+original+'\n#set text(size: bodySize)'
@@ -37,7 +37,7 @@ with tempfile.TemporaryDirectory() as tmp,sync_playwright() as pw:
         x,y=get(id,'(()=>{this.scrollIntoView({block:"nearest"});let r=this.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()');assert x*y>0,id;page.mouse.click(x,y);page.wait_for_timeout(130)
     def wait(id,part,limit=65):
         for i in range(limit*4):
-            if part in get(id):return
+            if part in get(id) and (id!='progress' or not get('review','this.hidden')):return
             if i>4 and 'changed' in get('status'):break
             page.wait_for_timeout(250)
         raise AssertionError((id,part,get('status'),get(id)[:250]))
@@ -54,6 +54,101 @@ with tempfile.TemporaryDirectory() as tmp,sync_playwright() as pw:
     click('edit');assert 'New project' in get('intro'),'No workspace choice'
     click('projectTitle');page.keyboard.press('Meta+a');page.keyboard.insert_text('Companion test');click('connect');wait('status','Ready',25)
     assert get('source','this.value')==original,get('source','this.value')
+    if '--cm' in sys.argv:
+        click('cancel');page.add_script_tag(path=str(ROOT/'.superpowers/cm.js'));page.wait_for_timeout(300)
+        def stage(*options):
+            page.locator('.cm-content .cm-line').filter(has_text='bodySize = 10pt').first.click(position=dict(x=8,y=6));page.evaluate('([a,b])=>editorTest.select(a,b)',[before.index(original),before.index(original)+len(original)]);page.wait_for_timeout(380)
+            assert page.evaluate('getSelection().toString()')==original,page.evaluate('[editorTest.view.viewport.from,editorTest.view.viewport.to,editorTest.view.state.selection.main.from,getSelection().toString().slice(0,60)]')
+            assert not get('tools','this.hidden');click('more');click('live');click('allowSend');wait('stream','shared selection',20)
+            subprocess.run([os.environ['TEST_PYTHON'],'tests/propose.py',*options],env={**os.environ,'HOME':str(ROOT.parent)},check=True,timeout=25)
+            wait('progress','1 / 2',20)
+        stage();page.evaluate('editorTest.redraw()');page.wait_for_timeout(180);assert page.evaluate('editorTest.text()')==before;assert not get('review','this.hidden'),'Cosmetic CodeMirror redraw discarded Accept with unchanged source'
+        def verify_inline():
+            assert page.evaluate('editorTest.text()')==before
+            root=get('review',"this.getRootNode().host.parentElement.classList.contains('cm-scroller')")
+            assert root,'The review is still outside the editor scroll surface'
+            for number in (3,5):
+                coords=page.evaluate('n=>{let a=document.querySelectorAll(".cm-line");return [a[n-1].getBoundingClientRect().top,a[n].getBoundingClientRect().top]}',number)
+                assert coords[1]-coords[0]>34,('no space reserved under line',number,coords)
+            assert get('plus',"this.querySelector('.diffLine > span:nth-child(2)').textContent")==str(3)
+            assert get('minus','this.offsetHeight')==0,'original line duplicated'
+            assert get('review',"getComputedStyle(this).position")=="absolute"
+            assert get('inlineOthers',"this.querySelector('code').textContent").endswith('20pt')
+            assert get('inlineOthers',"this.querySelector('[data-line]').dataset.line")==str(5)
+            assert get('plus',"(()=>{const r=this.querySelector('.diffLine>span:nth-child(2)').getBoundingClientRect();return this.getRootNode().elementFromPoint(r.left+r.width/2,r.top+r.height/2)?.closest('#plus')===this})()"),'Proposed number obscured by native gutter'
+            page.keyboard.press('Tab');page.wait_for_timeout(130)
+            assert get('plus',"this.querySelector('.diffLine > span:nth-child(2)').textContent")==str(5)
+            page.keyboard.press('Shift+Tab');page.wait_for_timeout(150)
+            page.screenshot(path=str(ROOT/'.superpowers/inline-cm.png'))
+            print('Inline rows 3 and 5 are on the editor scroll surface, with real line numbers')
+        verify_inline()
+        click('accept');page.wait_for_timeout(440)
+        print('CM6 after click',page.evaluate('editorTest.changes'),get('status'),get('progress'))
+        assert page.evaluate('editorTest.text()')==before.replace('16pt','18pt'), 'Accept did not commit exactly one change in the editor state'
+        assert page.evaluate('editorTest.changes[0][1]'), 'expected native input.hermes transaction'
+        assert get('progress')=='2 / 2';click('reject');page.wait_for_timeout(200)
+        assert page.evaluate('editorTest.undo() && editorTest.text()')==before
+        stage();click('acceptAll');page.wait_for_timeout(400)
+        assert page.evaluate('editorTest.text()')==before.replace('16pt','18pt').replace('12pt','20pt')
+        assert page.evaluate('editorTest.undo() && editorTest.text()')==before
+        stage('--shift');page.wait_for_timeout(290)
+        assert get('review','this.dataset.line')=='3' and get('inlineOthers',"this.querySelector('[data-line]').dataset.line")=='6'
+        assert page.evaluate('editorTest.text()')==before
+        page.keyboard.press('Tab');page.wait_for_timeout(210)
+        assert get('review','this.dataset.line')=='6'
+        page.keyboard.press('Shift+Tab');page.wait_for_timeout(150);click('reject');page.wait_for_timeout(220)
+        assert get('review','this.dataset.line')=='5'
+        click('acceptAll');page.wait_for_timeout(380)
+        assert page.evaluate('editorTest.text()')==before.replace('12pt','20pt')
+        assert page.evaluate('editorTest.undo() && editorTest.text()')==before
+        print('Insertion shifted L5 to proposed L6. Deny restored L5. Accept all respected denial.')
+        stage();page.evaluate('editorTest.remote()');page.wait_for_timeout(220)
+        assert get('review','this.hidden') and page.evaluate('editorTest.text()')=='// coauthor\n'+before
+        click('clarifyToggle');click('activity');wait('activityItems','Conflict',15)
+        assert '18pt' in get('activityItems','this.textContent') and '16pt' in page.evaluate('editorTest.text()')
+        print('Conflicting change is recoverable without overwriting collaborator text')
+        click('activityClose');click('clarifyToggle');page.wait_for_timeout(500)
+        page.evaluate('()=>{const n=editorTest.text().length; editorTest.select(n,n)}');page.keyboard.press('Enter');page.keyboard.type('#fig',delay=110);page.wait_for_timeout(450)
+        assert get('ghost','!this.hidden && this.textContent==="ure()"'), 'No visible CodeMirror Tab completion'
+        page.keyboard.press('Tab');page.wait_for_timeout(350)
+        assert page.evaluate('editorTest.text()').endswith('#figure()'), 'Tab did not commit to CodeMirror'
+        print('CM6 ghost completed #fig to #figure() via Tab')
+        before='// preceding line\n'*300+before+'\n// following line'*100
+        page.evaluate('s=>{const v=editorTest.view;v.dispatch({changes:{from:0,to:v.state.doc.length,insert:s}});v.scrollDOM.scrollTop=v.lineBlockAt(v.state.doc.line(302).from).top-110}',before);page.wait_for_timeout(620)
+        assert page.evaluate('editorTest.view.viewport.from>0')
+        stage();page.wait_for_timeout(290)
+        def anchored():
+            actual=page.evaluate('()=>{const v=editorTest.view;return [v.state.doc.lineAt(v.state.selection.main.from).number,v.coordsAtPos(v.state.doc.line(303).from).bottom,v.viewport.from]}')
+            pos=get('plus',"this.getBoundingClientRect().top")
+            print('scrolled',actual,pos,get('review','this.dataset.line'))
+            assert get('review','!this.hidden && this.dataset.line==="303"') and abs(pos-actual[1])<6
+            assert get('inlineOthers',"this.querySelector('[data-line]').dataset.line")=="305"
+        anchored();page.evaluate('editorTest.view.scrollDOM.scrollTop+=36');page.wait_for_timeout(290);anchored()
+        page.screenshot(path=str(ROOT/'.superpowers/scrolled.png'))
+        page.evaluate('editorTest.view.scrollDOM.scrollTop=0');page.wait_for_timeout(410)
+        assert get('review',"this.hidden || getComputedStyle(this).visibility==='hidden'"),'Orphan row visible'
+        page.evaluate('()=>{const v=editorTest.view;v.scrollDOM.scrollTop=v.lineBlockAt(v.state.doc.line(302).from).top-110}');page.wait_for_timeout(590)
+        anchored()
+        assert page.evaluate('editorTest.text()')==before
+        click('acceptAll');page.wait_for_timeout(380)
+        assert page.evaluate('editorTest.text()')==before.replace('16pt','18pt').replace('12pt','20pt')
+        assert page.evaluate('editorTest.undo() && editorTest.text()')==before
+        print('Virtualized document: L303/L305 aligned through scroll, accepted, undone')
+        print('CM6 click, reject, accept all, undo and collaborator conflict passed');c.close();sys.exit(0)
+    if '--workflow' in sys.argv:
+        assert get('compose',"!!this.querySelector('#editScope')"), 'missing selection scope'
+        click('cancel');click('clarifyToggle');click('brief');click('briefText');page.keyboard.insert_text('Keep equations intact.');click('briefSave');wait('status','Brief saved',25)
+        click('reset');click('brief');assert get('briefText','this.value')=='';click('brief');click('history');wait('threadList','Keep equations',20)
+        def choose(id,selector):
+            xy=get(id,'(()=>{let r=this.querySelector('+json.dumps(selector)+').getBoundingClientRect();return [r.left+10,r.top+9]})()');page.mouse.click(*xy)
+        choose('threadList','button[data-saved]');wait('threadName','Keep equations',20);click('brief');assert get('briefText','this.value')=='Keep equations intact.';click('brief');click('clarifyToggle')
+        print('Pinned brief survived switch and did not enter new thread.')
+        select(before.index(original),before.index(original)+len(original));click('more');click('live');click('allowSend');wait('stream','shared selection',20)
+        subprocess.run([os.environ['TEST_PYTHON'],'tests/propose.py'],env={**os.environ,'HOME':str(ROOT.parent)},check=True,timeout=25)
+        wait('progress','1 / 2',16);page.evaluate('() => {document.querySelector("main").firstChild.replaceData(0,2,"// Remote ")}');page.wait_for_timeout(300)
+        assert main.inner_text()==before.replace('//','// Remote ',1) and get('review','this.hidden')
+        click('clarifyToggle');click('activity');wait('activityItems','Conflict',20);assert '18pt' in get('activityItems','this.textContent');assert '16pt' in main.inner_text();print('Remote edit invalidated proposal; local diff retained, no write.')
+        c.close();sys.exit(0)
     if '--ui' in sys.argv:
         click('cancel');before_box=page.evaluate('[document.body.clientWidth,document.querySelector("main").getBoundingClientRect().x,document.querySelector("canvas").getBoundingClientRect().x]')
         click('clarifyToggle');page.wait_for_timeout(250)

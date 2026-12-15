@@ -5,7 +5,7 @@ from .gate import project,capabilities
 from .assistant import read,UserError,infer,bounded,replace_once
 from .scope import select_context,compile_project
 from .guidance import Guide,seed
-from . import threads
+from . import threads,actions
 from .snapshot import snapshot,export,TEXT
 from .mail import Mail
 
@@ -63,16 +63,28 @@ def dispatch(r,emit,workspace=None):
             binding=workspace.bind(pid,bounded(r.get('title',''),180),r.get('kind','own'))
             seed(Path(binding['path']))
             return state_for(workspace,pid)
-        if op in ('shortcuts','model','remember','elect','forget','folder','chooseFiles','detachFolder','ask','preview','skill','history','loadThread','desktop'):
+        if op in ('shortcuts','model','remember','elect','forget','folder','chooseFiles','detachFolder','ask','preview','skill','history','loadThread','desktop','logEdit','edits','patch','brief','workspace'):
             state=workspace.status(pid)
             if state['revision']!=r.get('revision'):raise UserError('Context changed. Reconnect via Settings before sending.')
+            if op in ('logEdit','edits','patch'):return actions.dispatch(workspace,state,r)
+            if op=='brief':return threads.save_brief(workspace,state,r.get('threadId'),r.get('threadVersion',0),bounded(r.get('brief',''),4000))
+            if op=='workspace':
+                from . import project as catalog
+                files=snapshot(r.get('files')) if r.get('files') else {}
+                guide=Guide(workspace,state);web=catalog.apply_guides(guide,files,r.get('webPin'))
+                return {**web,'summary':catalog.index(files)['summary'][:6000],'skills':sorted(guide.items),'rules':guide.rule}
             if op=='history':return {'threads':threads.listing(workspace,state)}
             if op=='loadThread':return threads.read_thread(workspace,state,r.get('threadId'))
             if op=='desktop':
                 if r.get('confirmed') is not True:raise UserError('Confirm the handoff first.')
                 sid=threads.export_thread(workspace,state,r['threadId'],r.get('threadVersion')) if r.get('threadId') else None
                 threads.open_desktop(sid);return {'session':sid}
-            if op=='skill':return Guide(workspace,state).skill(r.get('skill'))
+            if op=='skill':
+                guide=Guide(workspace,state)
+                if r.get('webPin'):
+                    from . import project as catalog
+                    if not catalog.apply_guides(guide,snapshot(r.get('files')),r['webPin'])['trusted']:raise UserError('Review the changed web guidance.')
+                return guide.skill(r.get('skill'))
             if op=='shortcuts':return shortcuts(workspace,pid,r)
             if op=='ask' and r.get('chat_pick') is not None:
                 if r.get('mode') not in ('chat','explain'):raise UserError('Quick picks are for chat only.')
@@ -119,24 +131,40 @@ def dispatch(r,emit,workspace=None):
     if workspace is None and r.get('skill'):raise UserError('Connect the project before using skills.')
     mode=r.get('mode','chat');local=mode=='chat' and q.startswith('/math ')
     narrow=r.get('spanOnly') is True or local
-    guidance='';chosen=[];context=''
+    guidance='';chosen=[];context='';extra='';key=r.get('threadId');version=r.get('threadVersion',0)
+    keep=mode in ('chat','explain') and r.get('keepThread') is True
+    if op=='ask' and workspace is None:raise UserError('The Typst agent must be connected.')
+    if workspace is not None and workspace.status(pid)['revision']!=state['revision']:raise UserError('Scope changed. Reconnect.')
+    current=None
+    if workspace is not None and key is not None and (keep or not narrow or r.get('includeBrief')):
+        current=threads.read_thread(workspace,state,key)
+        if current['archived'] or current['version']!=version:raise UserError('Thread changed. Reopen History.')
+    if mode=='batch':
+        from . import batch
+        if narrow:raise UserError('Check snapshot targets first.')
+        source=batch.sources(files,r.get('targets'))
     if not narrow:
         if workspace is not None:
             guide=Guide(workspace,state)
-            guidance,chosen=guide.compose(r)
-            if op=='ask' and guidance and guide.pin!=r.get('guidePin'):raise UserError('Reconnect for updated project guidance.')
+            if r.get('guidePin') not in (None,guide.pin):raise UserError('Project guidance changed. Reconnect first.')
+            if r.get('webPin'):
+                from . import project as catalog
+                web=catalog.apply_guides(guide,files,r['webPin'])
+                if not web['trusted']:raise UserError('Web guidance changed. Review it again.')
+            if op=='ask' and (guide.items or guide.text) and not r.get('guidePin'):raise UserError('Reconnect for updated project guidance.')
+            guidance,chosen=guide.compose({**r,'guidePin':guide.pin})
+            if any(tag in q for tag in ('@workspace','@problems','@file:','@folder:')):
+                from . import project as catalog
+                diagnostics=bounded(r.get('problems',''),1800)
+                extra=catalog.resolve(files,q,r.get('entry') or 'main.typ',diagnostics)
             approved=workspace.refs(pid)
             if not isinstance(names,list) or set(approved).intersection(files):raise UserError('Duplicate or invalid reference.')
             names=[*names,*approved];files.update(approved)
         context=select_context(files,names,q+' '+source[:1000])
+        if extra:context=(extra+'\n'+context)[:14000]
+    if current and current.get('brief') and not local and (not narrow or r.get('includeBrief') is True):
+        guidance=bounded(guidance+'\nThread brief (current explicit request takes precedence):\n'+current['brief'],76000)
     if op=='preview':return {'text':'\n\n'.join(s for s in (guidance,context) if s),'active':chosen}
-    if workspace is None:raise UserError('The Typst agent must be connected.')
-    if workspace.status(pid)['revision']!=state['revision']:raise UserError('Scope changed. Reconnect.')
-    keep=mode in ('chat','explain') and r.get('keepThread') is True
-    key=r.get('threadId');version=r.get('threadVersion',0)
-    if keep and key is not None:
-        current=threads.read_thread(workspace,state,key)
-        if current['archived'] or current['version']!=version:raise UserError('Thread changed. Reopen History.')
     def complete(answer):
         result={'answer':answer}
         if keep:
@@ -156,6 +184,7 @@ def dispatch(r,emit,workspace=None):
     except ValueError:raise UserError('This model setting is no longer available. Check Hermes → Settings.')
     with contextlib.chdir(state['path']):
         answer=infer(mode,q,source,context,[] if narrow else r.get('history',[]),emit,**({'guidance':guidance} if guidance else {}),model=state['model'],effort=state['effort'],tier=state['tier'],**({'attachments':r['attachments']} if 'attachments' in r else {}))
+    if mode=='batch':return {'changes':batch.edits(answer,files,r.get('targets'))}
     return complete(answer)
 
 def main():

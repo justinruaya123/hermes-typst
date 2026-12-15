@@ -55,6 +55,9 @@ async def live_selection(ws,request):
         if key:box.revoke(key,pid)
         box.db.close()
 
+def turn_slots():
+    return asyncio.BoundedSemaphore(2)
+
 async def handle(ws):
     if ws.request.path!='/v1/typst' or ws.request.headers.get('Host')!='127.0.0.1:49733':return
     try:
@@ -73,7 +76,7 @@ async def handle(ws):
                 await live_selection(ws,message);return
         data=request.encode()
         if lock.locked():
-            await ws.send(json.dumps({'kind':'error','value':'Another local turn is running. Retry shortly.'}));return
+            await ws.send(json.dumps({'kind':'error','value':'Two requests are active. Retry shortly.'}));return
         async with lock, request_worker([str(ROOT/'packaging/run'),ORIGIN],Path.home()/'.hermes/cache/scratch') as proc:
             async def pipe():
                 if proc.stdin is None or proc.stdout is None:raise RuntimeError("Missing host streams")
@@ -98,7 +101,7 @@ async def handle(ws):
 async def main():
     global KEY,lock
     KEY=json.loads((ROOT/'extension/local.js').read_text().split('=',1)[1].strip().rstrip(';'))
-    lock=asyncio.Lock()
+    lock=turn_slots()
     async with serve(handle,'127.0.0.1',49733,origins=[Origin(ORIGIN.rstrip('/'))],compression=None,max_size=32000000,open_timeout=6,max_queue=2):
         await asyncio.Future()
 if __name__=='__main__':asyncio.run(main())

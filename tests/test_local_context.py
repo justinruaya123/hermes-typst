@@ -1,13 +1,26 @@
 import unittest,tempfile
 from pathlib import Path
+from unittest.mock import patch
+from typst_agent.workspace import hidden_path
 from typst_agent.workspace import Workspace
 from host.mail import Mail
 from host.scope import skill_catalog
 class LocalContext(unittest.TestCase):
+ def test_hidden_reference_ancestors(self):
+  self.assertTrue(hidden_path(Path('/work/.private/notes')))
+  self.assertFalse(hidden_path(Path('/work/public/notes')))
+  with tempfile.TemporaryDirectory() as tmp:
+   p=Path(tmp).resolve();w=Workspace(p/'home',p/'projects',{'openai-codex:a':'Provider'})
+   w.bind('a');d=p/'.private'/'Notes';d.mkdir(parents=True)
+   with self.assertRaisesRegex(ValueError,'Pick a specific folder'):w.attach('a',d)
  def test_selection_by_project_and_detach(self):
   with tempfile.TemporaryDirectory() as tmp:
    p=Path(tmp).resolve();w=Workspace(p/'home',p/'projects',{'openai-codex:a':'Provider'})
    w.bind('a');w.bind('b');d=p/'Notes';d.mkdir();(d/'one.md').write_text('one');(d/'two.pdf').write_bytes(b'two');(d/'SKILL.md').write_text('local');(d/'.secret.md').write_text('private');(d/'link.md').symlink_to(d/'one.md')
+   # The test runner may put the entire sandbox under a hidden directory.
+   # Exclude only that prefix in this positive case, not any fixture paths.
+   if hidden_path(p):
+    self.enterContext(patch('typst_agent.workspace.hidden_path',lambda path:hidden_path(path.relative_to(p)) if path.is_relative_to(p) else hidden_path(path)))
    w.attach('a',d);group=w.status('a')['folders'][0];self.assertEqual(sorted(i['name'] for i in group['files']),['SKILL.md','one.md','two.pdf'])
    self.assertFalse(w.refs('a'));self.assertFalse(w.status('b')['folders'])
    with self.assertRaises(ValueError):w.attach('b',d)

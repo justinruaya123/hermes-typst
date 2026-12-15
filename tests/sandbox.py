@@ -8,6 +8,8 @@ with tempfile.TemporaryDirectory(prefix='test-typst-') as tmp:
     for name in ('host','tests','packaging','extension'):
         shutil.copytree(root/name,site/name,ignore=shutil.ignore_patterns('local.js','__pycache__'))
     (site/'.superpowers').mkdir()
+    if '--cm' in sys.argv:
+        subprocess.run([str(root/'node_modules/.bin/esbuild'),'tests/codemirror.mjs','--bundle','--outfile='+str(site/'.superpowers/cm.js')],cwd=root,check=True)
     (site/'extension/local.js').write_text('const LOCAL_KEY='+json.dumps(secrets.token_hex(32))+';')
     h=home/'.hermes/profiles/typst';h.mkdir(parents=True)
     shutil.copytree(profile/'plugins/typst-companion',h/'plugins/typst-companion')
@@ -37,7 +39,7 @@ with tempfile.TemporaryDirectory(prefix='test-typst-') as tmp:
                 (root/'.superpowers').mkdir(exist_ok=True)
                 shutil.copy2(site/'.superpowers/revised.png',root/'.superpowers/revised.png')
             (root/'.superpowers').mkdir(exist_ok=True)
-            for shot in ('queue.png','ink.png','sidebar.png','night.png','prefs.png','selection.png'):
+            for shot in ('queue.png','ink.png','sidebar.png','night.png','prefs.png','selection.png','inline-cm.png','scrolled.png'):
                 if (site/'.superpowers'/shot).exists():shutil.copy2(site/'.superpowers'/shot,root/'.superpowers'/shot)
             sys.exit(status.returncode)
     finally:task.terminate();task.wait(10)

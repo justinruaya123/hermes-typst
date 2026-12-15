@@ -12,7 +12,10 @@ async def main():
             assert {t.name for t in listing.tools}=={'get_selection','stage_edit'}
             response=await session.call_tool('get_selection',{})
             payload=json.loads(getattr(response.content[0],'text',''))
-            if '--revision' in sys.argv:
+            if '--shift' in sys.argv:
+                assert payload['source'].startswith('#let bodySize = 10pt')
+                replacement=payload['source'].replace('#let headingSize', '// proposed\n#let headingSize').replace('12pt','20pt')
+            elif '--revision' in sys.argv:
                 assert payload['source']=='#let headingSize = 16pt' and payload['comment']=='Make the heading 20pt' and payload['suggestion']=='#let headingSize = 18pt',list(payload)
                 replacement='#let headingSize = 20pt'
             else:

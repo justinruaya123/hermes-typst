@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "version": "0.9.0",
+  "version": "0.10.0",
   "name": "Typst Companion \u00b7 Hermes",
   "description": "Connect to the Hermes Typst agent, review edits and share selected text with MCP clients.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwwbygjL6cVwv+5KSSsAfSVK7PMZhpvLZvMFIPcyMXGL52jjStt0vO4UDpBzc5fB7invAPhjNpAWdyjxUdX0Es0j7/G4Ap8bHcDuxtzOo/ETHraZFOS3f1JDYWFLPabsW/3pSmkS2dh+eW4cL+5Ps0BmWTlDFU2mxg0wZTkze4k1aEUVzOQ5pOWvLs0rl5GoR5NrSD4zPY8dKvnYKDmHlVSeRJLWoI+7896DS693xt3Gt67TjBJiLUoUYtsF8u7Yzk24FchkGM2Dr76Scro0wdu/hS9s58ctwFUfSW3/FseIvOzo8kSHcnnQCHCfBryALfFuGb17a9CcqHuxf5H/sQQIDAQAB",
@@ -10,12 +10,13 @@
     "service_worker": "worker.js"
   },
   "content_scripts": [
+    {"matches":["https://typst.app/*"],"js":["transaction.js"],"world":"MAIN","run_at":"document_start"},
     {
       "matches": [
         "https://typst.app/*"
       ],
       "js": [
-        "diff.js", "context.js", "panel.js"
+        "diff.js", "context.js", "view.js", "jobs.js", "activity.js", "workspace.js", "editor.js", "inline.js", "panel.js"
       ],
       "run_at": "document_idle"
     }
