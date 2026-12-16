@@ -11,4 +11,4 @@ class Roundtrip(unittest.TestCase):
   files=snapshot(''.join(chunks));self.assertEqual(files['notes/a.typ'],b'= Probability');self.assertEqual(files['fig.png'],bytes(range(256)));self.assertTrue(files['main.typ'].startswith(b'= Course'))
   with self.assertRaises(ValueError):dispatch({**req,'changes':req['changes']*2},lambda *a:None)
  def test_rejected_skill(self):
-  with self.assertRaises(ValueError):dispatch(dict(url='https://typst.app/project/abc',grant=True,op='preview',skill='exam-preparation',pin='old'),lambda *a:None)
+  with self.assertRaises(ValueError):dispatch(dict(url='https://typst.app/project/abc',grant=True,op='preview',skill='unavailable-example',pin='old'),lambda *a:None)

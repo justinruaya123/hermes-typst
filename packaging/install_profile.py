@@ -11,9 +11,6 @@ if dest.exists() and not (dest/'.typst-owned').is_file():sys.exit('Refusing to o
 dest.mkdir(exist_ok=True,parents=True);(dest/'.typst-owned').touch()
 for name in ['plugin.yaml','__init__.py','workspace.py']:
     shutil.copy2(root/'typst_agent'/name,dest/name)
-for name in ('productivity/exam-preparation','creative/humanizer','research/grounded-citations'):
-    origin=home.parent.parent/'skills'/name;target=home/'skills'/name
-    if origin.is_dir() and not target.exists():shutil.copytree(origin,target,ignore=shutil.ignore_patterns('__pycache__','.git','*.pyc','.env'))
 for sub in ('default','Shared'):
     (Path.home()/'Documents/Typst'/sub).mkdir(mode=0o700,parents=True,exist_ok=True)
 runtime=dest/'runtime'

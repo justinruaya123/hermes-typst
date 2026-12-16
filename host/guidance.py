@@ -96,7 +96,7 @@ class Guide:
         if req.get('skillMode')!='off':
             if req.get('mode') in ('edit','fix','continue','explain') or req.get('source') or re.search(r'\btypst\b|\.typ\b',q,re.I):
                 if 'typst' in self.items and not self.items['typst']['manual']:chosen.append('typst')
-            for pattern,name in [(r'\b(?:proof|prove|verify math|check math)\b','math-check'),(r'\b(?:citation|cite|bibliography)\b','grounded-citations'),(r'\b(?:ai ?222|cram|exam reviewer)\b','exam-preparation')]:
+            for pattern,name in [(r'\b(?:proof|prove|verify math|check math)\b','math-check'),(r'\b(?:citation|cite|bibliography)\b','grounded-citations')]:
                 if name in self.items and not self.items[name]['manual'] and re.search(pattern,q,re.I):chosen.append(name)
         chosen=list(dict.fromkeys(chosen))
         if len(chosen)>4:raise UserError('Use at most four skills. Disable automatic selection if needed.')
